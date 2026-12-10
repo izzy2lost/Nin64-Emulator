@@ -158,7 +158,7 @@
                             android:textColor="@color/brand_blue"
                             app:icon="@drawable/ic_folder"
                             app:iconTint="@color/brand_blue"
-                            app:rippleColor="@color/brand_blue"
+                            app:rippleColor="@color/ripple_brand_blue"
                             app:strokeColor="@color/brand_blue" />
 
                         <TextView
@@ -179,7 +179,7 @@
                             android:textColor="@color/brand_red"
                             app:icon="@drawable/ic_delete"
                             app:iconTint="@color/brand_red"
-                            app:rippleColor="@color/brand_red"
+                            app:rippleColor="@color/ripple_brand_red"
                             app:strokeColor="@color/brand_red" />
                     </LinearLayout>
                 </LinearLayout>
@@ -307,7 +307,7 @@
                             android:textColor="@color/brand_green"
                             app:icon="@drawable/ic_display"
                             app:iconTint="@color/brand_green"
-                            app:rippleColor="@color/brand_green"
+                            app:rippleColor="@color/ripple_brand_green"
                             app:strokeColor="@color/brand_green" />
 
                         <com.google.android.material.button.MaterialButton
@@ -320,7 +320,7 @@
                             android:textColor="@color/brand_green"
                             app:icon="@drawable/ic_videogame"
                             app:iconTint="@color/brand_green"
-                            app:rippleColor="@color/brand_green"
+                            app:rippleColor="@color/ripple_brand_green"
                             app:strokeColor="@color/brand_green" />
 
                         <com.google.android.material.button.MaterialButton
@@ -333,7 +333,7 @@
                             android:textColor="@color/brand_red"
                             app:icon="@drawable/ic_delete"
                             app:iconTint="@color/brand_red"
-                            app:rippleColor="@color/brand_red"
+                            app:rippleColor="@color/ripple_brand_red"
                             app:strokeColor="@color/brand_red" />
                     </LinearLayout>
                 </LinearLayout>
@@ -399,7 +399,7 @@
                             android:textColor="@color/brand_blue"
                             app:icon="@drawable/ic_trophy"
                             app:iconTint="@color/brand_blue"
-                            app:rippleColor="@color/brand_blue"
+                            app:rippleColor="@color/ripple_brand_blue"
                             app:strokeColor="@color/brand_blue" />
 
                         <com.google.android.material.button.MaterialButton
@@ -498,7 +498,7 @@
                             android:textColor="@color/brand_blue"
                             app:icon="@drawable/ic_info"
                             app:iconTint="@color/brand_blue"
-                            app:rippleColor="@color/brand_blue"
+                            app:rippleColor="@color/ripple_brand_blue"
                             app:strokeColor="@color/brand_blue" />
                     </LinearLayout>
                 </LinearLayout>

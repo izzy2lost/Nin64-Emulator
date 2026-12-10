@@ -9,5 +9,11 @@
         <item name="android:enforceStatusBarContrast" tools:targetApi="29">false</item>
         <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27">shortEdges</item>
+        <item name="materialButtonStyle">@style/Widget.Nin64.Button</item>
+    </style>
+
+    <style name="Widget.Nin64.Button" parent="Widget.Material3.Button">
+        <item name="strokeColor">@color/button_focus_stroke</item>
+        <item name="strokeWidth">3dp</item>
     </style>
 </resources>

@@ -35,6 +35,8 @@ android {
         versionName = "1.1.3"
 
         ndk {
+            // 32-bit ARM too: many TV boxes and budget phones run 32-bit Android.
+            abiFilters += "armeabi-v7a"
             abiFilters += "arm64-v8a"
             abiFilters += "x86_64"
             // Ships native symbols in the bundle so Play shows function names in native crashes.

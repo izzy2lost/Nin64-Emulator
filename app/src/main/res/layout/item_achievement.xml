@@ -4,7 +4,10 @@
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingHorizontal="20dp"
+    android:layout_marginHorizontal="8dp"
+    android:background="@drawable/bg_achievement_row"
+    android:focusable="true"
+    android:paddingHorizontal="12dp"
     android:paddingVertical="8dp">
 
     <ImageView

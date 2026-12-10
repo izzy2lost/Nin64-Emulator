@@ -74,7 +74,7 @@
                     android:layout_marginTop="14dp"
                     android:text="@string/controls_edit_touch_layout"
                     android:textColor="@color/brand_green"
-                    app:rippleColor="@color/brand_green"
+                    app:rippleColor="@color/ripple_brand_green"
                     app:strokeColor="@color/brand_green" />
 
                 <com.google.android.material.button.MaterialButton
@@ -85,7 +85,7 @@
                     android:layout_marginTop="8dp"
                     android:text="@string/controls_edit_controller_mapping"
                     android:textColor="@color/brand_green"
-                    app:rippleColor="@color/brand_green"
+                    app:rippleColor="@color/ripple_brand_green"
                     app:strokeColor="@color/brand_green" />
 
                 <com.google.android.material.button.MaterialButton
@@ -96,7 +96,7 @@
                     android:layout_marginTop="8dp"
                     android:text="@string/controls_reset_controls"
                     android:textColor="@color/brand_red"
-                    app:rippleColor="@color/brand_red"
+                    app:rippleColor="@color/ripple_brand_red"
                     app:strokeColor="@color/brand_red" />
             </LinearLayout>
 

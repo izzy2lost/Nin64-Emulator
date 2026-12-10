@@ -68,5 +68,6 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:clipToPadding="false"
+        android:descendantFocusability="afterDescendants"
         android:paddingBottom="8dp" />
 </LinearLayout>

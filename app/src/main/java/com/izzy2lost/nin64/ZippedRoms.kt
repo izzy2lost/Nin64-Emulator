@@ -52,6 +52,11 @@ internal object ZippedRoms {
         return target
     }
 
+    /** Deletes the unpacked copy of one game, for a game deleted from the library. */
+    fun forget(context: Context, key: String) {
+        File(cacheDirectory(context), safeName(key)).deleteRecursively()
+    }
+
     /** Deletes every unpacked copy and returns the bytes freed. */
     fun clear(context: Context): Long =
         cacheDirectory(context).walkBottomUp()

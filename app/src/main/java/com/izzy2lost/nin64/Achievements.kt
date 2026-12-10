@@ -6,6 +6,7 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -129,7 +130,7 @@ object Achievements {
         }
         content.findViewById<TextView>(R.id.cheevosUser).text =
             activity.getString(R.string.cheevos_playing_as, displayName(activity))
-        content.findViewById<RecyclerView>(R.id.cheevosList).apply {
+        val list = content.findViewById<RecyclerView>(R.id.cheevosList).apply {
             layoutManager = LinearLayoutManager(activity)
             adapter = RowAdapter(snap.rows)
             // The dialog grows with the list up to most of the screen, then scrolls.
@@ -138,7 +139,35 @@ object Achievements {
         MaterialAlertDialogBuilder(activity)
             .setView(content)
             .setPositiveButton(R.string.cheevos_close, null)
+            // L1/R1 (and page keys) jump a screenful of rows; the D-pad moves one row at a time.
+            .setOnKeyListener { _, keyCode, event ->
+                val dir = when (keyCode) {
+                    KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_PAGE_UP -> -1
+                    KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_PAGE_DOWN -> 1
+                    else -> return@setOnKeyListener false
+                }
+                if (event.action == KeyEvent.ACTION_DOWN) pageList(list, dir)
+                true
+            }
             .show()
+        // With a controller or remote, start on the first achievement rather than the Close button.
+        list.post {
+            if (!list.isInTouchMode) list.layoutManager?.findViewByPosition(0)?.requestFocus()
+        }
+    }
+
+    private fun pageList(list: RecyclerView, dir: Int) {
+        val lm = list.layoutManager as? LinearLayoutManager ?: return
+        val count = list.adapter?.itemCount ?: return
+        if (count == 0) return
+        val focused = list.focusedChild?.let { list.getChildAdapterPosition(it) }
+            ?.takeIf { it != RecyclerView.NO_POSITION }
+            ?: lm.findFirstVisibleItemPosition().coerceAtLeast(0)
+        val page = (lm.findLastCompletelyVisibleItemPosition() - lm.findFirstCompletelyVisibleItemPosition())
+            .coerceAtLeast(1)
+        val target = (focused + dir * page).coerceIn(0, count - 1)
+        lm.scrollToPositionWithOffset(target, if (dir > 0) list.height / 2 else 0)
+        list.post { lm.findViewByPosition(target)?.requestFocus() }
     }
 
     private class RowAdapter(val rows: List<Row>) : RecyclerView.Adapter<RowAdapter.Holder>() {

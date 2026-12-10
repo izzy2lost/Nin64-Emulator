@@ -2,6 +2,7 @@ package com.izzy2lost.nin64
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -21,6 +22,7 @@ import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -31,6 +33,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.ColorUtils
 import coil.load
 import com.google.android.material.button.MaterialButton
 import java.io.File
@@ -54,6 +57,11 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var touchControlsVisible = true
     private var fastForwardEnabled = false
     private var menuOverlay: View? = null
+    /** Screens opened from the in-game menu (save/load slots, a thumbnail), newest last. */
+    private val menuLayers = ArrayList<MenuLayer>()
+
+    /** A screen over the in-game menu, and what had focus beneath it before it opened. */
+    private class MenuLayer(val view: View, val focusBelow: View?)
     private var currentSlot = 1
     private var lastInGameSaveFlushTimeMs = 0L
     private var pendingLaunchStateSlot = NO_LOAD_STATE_SLOT
@@ -62,6 +70,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     @Volatile private var running = false
     @Volatile private var paused = false
+    private val hasTouchscreen by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) }
     private var emulationThread: Thread? = null
     /** The session the emulation thread should be running; an older thread that sees another one here winds down. */
     @Volatile private var emulationSession: Any? = null
@@ -113,7 +122,15 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         super.onCreate(savedInstanceState)
         // onBackPressed() is no longer called on Android 16+ for apps targeting it.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { if (menuOverlay != null) resumeGame() else { stopEmulation(); finish() } }
+            override fun handleOnBackPressed() {
+                when {
+                    menuLayers.isNotEmpty() -> closeMenuLayer()
+                    menuOverlay != null -> resumeGame()
+                    // A TV remote's Back is easy to press by accident: open the menu, which can quit.
+                    !hasTouchscreen -> showInGameMenu()
+                    else -> { stopEmulation(); finish() }
+                }
+            }
         })
         enableNin64EdgeToEdge(immersive = true)
         controlsConfig = ControlsRepository.load(this, romPreferenceKey)
@@ -232,6 +249,11 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         splitViewButton.applySafeAreaMargins(applyTop = true, applyEnd = true)
 
         setContentView(rootContainer)
+        if (!hasTouchscreen) {
+            // TV and other no-touch devices: no on-screen controls, and no eye to bring them back.
+            toggleTouchControls()
+            visibilityToggle.visibility = View.GONE
+        }
         cheevoPopups = Achievements.Popups(this, rootContainer)
         if (netplayRole != NETPLAY_NONE) {
             // No fast forward or save states in multiplayer: both games must run the same frames.
@@ -677,6 +699,9 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (handleMenuComboKey(event)) return true
+        // The game is paused only while a menu is up: let the controller or remote drive it.
+        // An unhandled A button falls back to DPAD_CENTER (select) and B to BACK.
+        if (paused) return super.dispatchKeyEvent(event)
 
         val button = mapGamepadKeyToN64Button(event.keyCode)
         if (button == 0 || !isGamepadSource(event.source)) return super.dispatchKeyEvent(event)
@@ -691,7 +716,9 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (event.action != MotionEvent.ACTION_MOVE || !isGamepadSource(event.source)) {
+        // While a menu is up, leave the controller's D-pad hat and stick unhandled: Android then
+        // turns them into D-pad key presses, which move focus between the menu's buttons.
+        if (paused || event.action != MotionEvent.ACTION_MOVE || !isGamepadSource(event.source)) {
             return super.dispatchGenericMotionEvent(event)
         }
         val device = event.device ?: return super.dispatchGenericMotionEvent(event)
@@ -958,7 +985,8 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             gravity = Gravity.CENTER
         }, mwp().apply { bottomMargin = 10.dp })
 
-        panel.addView(coloredMenuButton(getString(R.string.in_game_resume), blue) { resumeGame() })
+        val resumeButton = coloredMenuButton(getString(R.string.in_game_resume), blue) { resumeGame() }
+        panel.addView(resumeButton)
         if (netplayRole == NETPLAY_NONE) {
             panel.addView(coloredMenuButton(getString(R.string.in_game_save_state), green) {
                 showSlotPickerDialog(isSave = true)
@@ -990,9 +1018,36 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         overlay.addView(scrollContainer, FrameLayout.LayoutParams(menuWidth, maxMenuHeight, Gravity.CENTER))
         menuOverlay = overlay
         rootContainer.addView(overlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        // Start D-pad focus on Resume, so a remote or controller can use the menu at once.
+        resumeButton.requestFocus()
+    }
+
+    /**
+     * Shows [layer] over the in-game menu. Only the top screen can take focus, so a controller
+     * cannot wander onto the menu's buttons hidden beneath it (Resume there would unpause the
+     * game under the open screen).
+     */
+    private fun openMenuLayer(layer: View, focus: View?) {
+        val below = menuLayers.lastOrNull()?.view ?: menuOverlay
+        val focusBelow = currentFocus
+        below?.let { (it as? ViewGroup)?.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS }
+        menuLayers += MenuLayer(layer, focusBelow)
+        rootContainer.addView(layer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        (focus ?: layer).requestFocus()
+    }
+
+    /** Closes the top screen over the in-game menu and gives focus back to what opened it. */
+    private fun closeMenuLayer() {
+        val top = menuLayers.removeLastOrNull() ?: return
+        rootContainer.removeView(top.view)
+        val below = menuLayers.lastOrNull()?.view ?: menuOverlay
+        (below as? ViewGroup)?.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        top.focusBelow?.requestFocus()
     }
 
     private fun resumeGame() {
+        menuLayers.forEach { rootContainer.removeView(it.view) }
+        menuLayers.clear()
         menuOverlay?.let(rootContainer::removeView)
         menuOverlay = null
         paused = false
@@ -1206,7 +1261,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 text = if (isSave) getString(R.string.in_game_save_state) else getString(R.string.in_game_load_state)
                 setTextColor(green)
                 strokeColor = ColorStateList.valueOf(green)
-                rippleColor = ColorStateList.valueOf(green)
+                rippleColor = brandRipple(green)
                 isEnabled = if (isSave) true else hasState
             }
             slotRows.add(SlotRow(thumbView, actionBtn, labelText))
@@ -1220,7 +1275,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         labelText.text = "Slot $slot  ${if (stateFile(slot).isFile) "●" else "○"}"
                     }
                 } else {
-                    loadStateFromMenu(slot, statusText) { rootContainer.removeView(dialogOverlay) }
+                    loadStateFromMenu(slot, statusText)
                 }
             }
 
@@ -1237,7 +1292,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         panel.addView(slotScroll, LinearLayout.LayoutParams(mp, 0, 1f))
         panel.addView(coloredMenuButton("Close", red) {
-            rootContainer.removeView(dialogOverlay)
+            closeMenuLayer()
         }, LinearLayout.LayoutParams(mp, wc).apply { topMargin = 8.dp })
 
         val screenWidth  = rootContainer.width.takeIf  { it > 0 } ?: resources.displayMetrics.widthPixels
@@ -1246,7 +1301,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val dialogHeight = (screenHeight * 0.85f).toInt().coerceAtLeast(420.dp)
 
         dialogOverlay.addView(panel, FrameLayout.LayoutParams(dialogWidth, dialogHeight, Gravity.CENTER))
-        rootContainer.addView(dialogOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        openMenuLayer(dialogOverlay, slotRows.firstOrNull { it.btn.isEnabled }?.btn)
     }
 
     private fun showExpandedThumbnail(file: File) {
@@ -1254,7 +1309,8 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val expanded = FrameLayout(this).apply {
             setBackgroundColor(Color.argb(230, 0, 0, 0))
             isClickable = true
-            setOnClickListener { rootContainer.removeView(this) }
+            isFocusable = true
+            setOnClickListener { closeMenuLayer() }
         }
         expanded.addView(
             ImageView(this).apply {
@@ -1265,15 +1321,22 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER)
                 .apply { setMargins(24.dp, 24.dp, 24.dp, 24.dp) }
         )
-        rootContainer.addView(expanded, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        openMenuLayer(expanded, expanded)
     }
+
+    /**
+     * Ripple for a button drawn in [color]. A solid ripple makes the focused state an opaque
+     * fill that hides the button's text, which leaves controller users unable to read it.
+     */
+    private fun brandRipple(color: Int): ColorStateList =
+        ColorStateList.valueOf(ColorUtils.setAlphaComponent(color, 0x4D))
 
     private fun coloredMenuButton(label: String, color: Int, onClick: () -> Unit): MaterialButton =
         MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             text = label
             setTextColor(color)
             strokeColor = ColorStateList.valueOf(color)
-            rippleColor = ColorStateList.valueOf(color)
+            rippleColor = brandRipple(color)
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = 8.dp }

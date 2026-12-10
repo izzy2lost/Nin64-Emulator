@@ -35,6 +35,7 @@
             android:layout_alignParentTop="true"
             android:layout_marginTop="8dp"
             android:layout_marginStart="32dp"
+            android:nextFocusRight="@+id/addGamesButton"
             android:src="@drawable/ic_view_grid"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/switch_to_grid" />
@@ -47,6 +48,7 @@
             android:layout_alignParentTop="true"
             android:layout_marginTop="8dp"
             android:layout_marginEnd="32dp"
+            android:nextFocusLeft="@id/joinMultiplayerButton"
             android:src="@drawable/ic_settings"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/settings" />
@@ -58,9 +60,27 @@
             android:layout_toStartOf="@id/settingsButton"
             android:layout_alignParentTop="true"
             android:layout_marginTop="8dp"
+            android:nextFocusLeft="@+id/addGamesButton"
+            android:nextFocusRight="@id/settingsButton"
             android:src="@drawable/ic_multiplayer"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/netplay_join" />
+
+        <!-- Only on devices without a folder picker, whose games are copied into Nin64. -->
+        <ImageButton
+            android:id="@+id/addGamesButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_toStartOf="@id/joinMultiplayerButton"
+            android:layout_alignParentTop="true"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="8dp"
+            android:nextFocusLeft="@id/viewToggleButton"
+            android:nextFocusRight="@id/joinMultiplayerButton"
+            android:src="@drawable/ic_add"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/add_games"
+            android:visibility="gone" />
     </RelativeLayout>
 
     <!-- Long-press hint bar -->

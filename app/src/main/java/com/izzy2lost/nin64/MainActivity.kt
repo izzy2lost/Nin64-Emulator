@@ -1,5 +1,6 @@
 package com.izzy2lost.nin64
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -49,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var framePreviewImage: ImageView
     private lateinit var swipeRefreshLayout: SwipeRefreshLayout
     private lateinit var pickFolderButton: android.widget.Button
+    private lateinit var addGamesButton: ImageButton
     private lateinit var emptyRomListText: TextView
     private lateinit var viewToggleButton: ImageButton
     private lateinit var scanProgressGroup: View
@@ -81,6 +83,16 @@ class MainActivity : AppCompatActivity() {
             saveRomFolderUri(uri)
             updateEmptyState()
             loadAvailableRoms()
+        }
+
+    /**
+     * "Add games": files picked in whatever file manager the device has, copied into
+     * [LocalGames]. For Android TV and other devices whose folder picker is a stub; a copy keeps
+     * working after a restart, where a one-off grant from a file manager would not.
+     */
+    private val addGamesPicker =
+        registerForActivityResult(PickGames()) { uris ->
+            if (uris.isNotEmpty()) importGames(uris)
         }
 
     private val texturePackPicker =
@@ -145,8 +157,11 @@ class MainActivity : AppCompatActivity() {
         )
         swipeRefreshLayout.setOnRefreshListener { loadAvailableRoms() }
 
+        addGamesButton = findViewById(R.id.addGamesButton)
+        addGamesButton.setOnClickListener { addGames() }
+        if (!hasFolderPicker()) pickFolderButton.setText(R.string.add_games)
         pickFolderButton.setOnClickListener {
-            folderPicker.launch(readSavedRomFolderUri())
+            if (hasFolderPicker()) launchFolderPicker(folderPicker, readSavedRomFolderUri()) else addGames()
         }
 
         findViewById<ImageButton>(R.id.settingsButton).setOnClickListener {
@@ -311,6 +326,69 @@ class MainActivity : AppCompatActivity() {
         romRecyclerView.visibility = if (hasFolderConfigured) android.view.View.VISIBLE else android.view.View.GONE
         if (!hasFolderConfigured) emptyRomListText.visibility = android.view.View.GONE
         swipeRefreshLayout.isEnabled = hasFolderConfigured
+        addGamesButton.visibility = if (LocalGames.isLocal(readSavedRomFolderUri())) View.VISIBLE else View.GONE
+    }
+
+    /** Opens a file manager for picking games to copy in, or says how to get one. */
+    private fun addGames() {
+        try {
+            addGamesPicker.launch(Unit)
+        } catch (_: ActivityNotFoundException) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.add_games)
+                .setMessage(getString(R.string.add_games_no_picker, LocalGames.dir(this).path))
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+    }
+
+    /** Copies picked games into [LocalGames], then switches the library to it and rescans. */
+    private fun importGames(uris: List<Uri>) {
+        if (scanning) return
+        scanning = true
+        val dir = LocalGames.dir(this)
+        Thread {
+            var added = 0
+            var skipped = 0
+            var failure: String? = null
+            uris.forEachIndexed { i, uri ->
+                runOnUiThread {
+                    scanProgressGroup.visibility = View.VISIBLE
+                    scanProgressText.text = getString(R.string.add_games_progress, i + 1, uris.size)
+                    scanProgressBar.max = uris.size
+                    scanProgressBar.setProgressCompat(i, true)
+                }
+                val name = File(displayNameForUri(uri)).name
+                if (!isLibraryFile(name)) {
+                    skipped++
+                    return@forEachIndexed
+                }
+                runCatching {
+                    writeAtomically(File(dir, name)) { output ->
+                        contentResolver.openInputStream(uri)?.use { it.copyTo(output) }
+                            ?: error(getString(R.string.copy_rom_failed, name))
+                    }
+                }.onSuccess { added++ }
+                    .onFailure { failure = it.message ?: it.javaClass.simpleName }
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                scanning = false
+                scanProgressGroup.visibility = View.GONE
+                val message = when {
+                    failure != null -> getString(R.string.add_games_failed, failure)
+                    skipped > 0 -> getString(R.string.add_games_done_skipped, added, skipped)
+                    else -> getString(R.string.add_games_done, added)
+                }
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                saveRomFolderUri(LocalGames.folderUri(this))
+                updateEmptyState()
+                loadAvailableRoms()
+            }
+        }.apply {
+            name = "Nin64-AddGames"
+            start()
+        }
     }
 
     /**
@@ -357,6 +435,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Every game file under the tree, folder by folder in name order, from one query per folder. */
     private fun listLibraryFiles(treeUri: Uri): List<LibraryFile> {
+        if (LocalGames.isLocal(treeUri)) return listLocalLibraryFiles(File(requireNotNull(treeUri.path)))
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -390,6 +469,23 @@ class MainActivity : AppCompatActivity() {
                         val (size, modified) = stamps.getValue(id)
                         files += LibraryFile(DocumentsContract.buildDocumentUriUsingTree(treeUri, id), name, size, modified)
                     }
+                }
+            }
+        }
+        return files
+    }
+
+    /** Every game file under Nin64's own Games folder, in the same order as a picked folder's. */
+    private fun listLocalLibraryFiles(root: File): List<LibraryFile> {
+        val files = mutableListOf<LibraryFile>()
+        val folders = ArrayDeque<File>().apply { add(root) }
+        while (folders.isNotEmpty()) {
+            val children = folders.removeFirst().listFiles().orEmpty().sortedBy { it.name.lowercase() }
+            for (child in children) {
+                when {
+                    child.isDirectory -> folders.addLast(child)
+                    isLibraryFile(child.name) ->
+                        files += LibraryFile(Uri.fromFile(child), child.name, child.length(), child.lastModified())
                 }
             }
         }
@@ -501,6 +597,8 @@ class MainActivity : AppCompatActivity() {
 
         val documentUri = entry.documentUri
             ?: error(getString(R.string.invalid_rom_folder))
+        // Games added with "Add games" are already files of Nin64's own: no copy needed.
+        if (LocalGames.isLocal(documentUri)) return File(requireNotNull(documentUri.path))
         val cachedRom = File(bootCacheDirectory(), entry.fileName)
 
         contentResolver.openInputStream(documentUri)?.use { input ->
@@ -541,12 +639,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val folderName = DocumentFile.fromTreeUri(this, uri)?.name
-            ?.takeIf { it.isNotBlank() }
-            ?: uri.lastPathSegment
-            ?: uri.toString()
-
-        romFolderText.text = folderName
+        romFolderText.text = romFolderName(uri)
     }
 
     private fun updateGamesHeader(count: Int) {
@@ -573,6 +666,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun resolveBootIntentEntry(bootRomPath: String): RomEntry? {
         val savedFolderUri = readSavedRomFolderUri() ?: return null
+        if (LocalGames.isLocal(savedFolderUri)) {
+            return File(LocalGames.dir(this), File(bootRomPath).name)
+                .takeIf { it.isFile && isLibraryFile(it.name) }
+                ?.toRomEntry()
+        }
         val treeRoot = DocumentFile.fromTreeUri(this, savedFolderUri) ?: return null
         val relativePath = resolveRelativePathFromTree(savedFolderUri, bootRomPath)
         val matchedDocument = relativePath?.let { findDocumentByRelativePath(treeRoot, it) }
@@ -806,7 +904,36 @@ class MainActivity : AppCompatActivity() {
             onSelected = { GameControlSettingsActivity.launch(this, entry.preferenceKey(), entry.cleanDisplayName()) },
         )
 
+        localGameFile(entry)?.let { file ->
+            actions += GameOptionAction(
+                title = getString(R.string.game_options_delete_local),
+                summary = getString(R.string.game_options_delete_local_summary),
+                iconRes = R.drawable.ic_delete,
+                containerColor = red,
+                iconTint = Color.WHITE,
+                onSelected = { confirmDeleteLocalGame(entry, file) },
+            )
+        }
+
         showGameOptionsDialog(entry, actions)
+    }
+
+    /** The game's file when it is a copy in Nin64's own Games folder, which Nin64 may delete. */
+    private fun localGameFile(entry: RomEntry): File? =
+        entry.documentUri?.takeIf(LocalGames::isLocal)?.path?.let(::File)?.takeIf { it.isFile }
+
+    private fun confirmDeleteLocalGame(entry: RomEntry, file: File) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.game_options_delete_local)
+            .setMessage(getString(R.string.delete_local_game_message, entry.cleanDisplayName()))
+            .setPositiveButton(R.string.delete) { _, _ ->
+                if (file.delete()) {
+                    ZippedRoms.forget(this, entry.preferenceKey())
+                    loadAvailableRoms()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     /** Lists games hosted on this Wi-Fi as they are found; picking one boots the same game from this library. */

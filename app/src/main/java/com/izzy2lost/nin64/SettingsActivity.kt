@@ -16,7 +16,6 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.documentfile.provider.DocumentFile
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -72,7 +71,7 @@ class SettingsActivity : AppCompatActivity(), NoAdsPurchaseManager.Listener {
 
         findViewById<MaterialButton>(R.id.changeFolderButton).setOnClickListener {
             val current = prefs.getString(PREF_ROM_FOLDER_URI, null)?.let(Uri::parse)
-            folderPicker.launch(current)
+            launchFolderPicker(folderPicker, current)
         }
         findViewById<MaterialButton>(R.id.clearUnpackedButton).setOnClickListener {
             val freed = ZippedRoms.clear(this)
@@ -160,7 +159,7 @@ class SettingsActivity : AppCompatActivity(), NoAdsPurchaseManager.Listener {
     private fun updateFolderDisplay() {
         val uri = prefs.getString(PREF_ROM_FOLDER_URI, null)?.let(Uri::parse)
         folderPathText.text = if (uri != null) {
-            DocumentFile.fromTreeUri(this, uri)?.name ?: uri.lastPathSegment ?: getString(R.string.game_folder_not_set)
+            romFolderName(uri)
         } else {
             getString(R.string.game_folder_not_set)
         }

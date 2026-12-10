@@ -10,7 +10,7 @@ CORE_JNI_DIR="${CORE_ROOT}/libretro/jni"
 STAMP_DIR="${REPO_ROOT}/app/build/native-core-stamps"
 FORCE_REBUILD="${NIN64_FORCE_CORE_REBUILD:-0}"
 NIN64_ENABLE_THINLTO="${NIN64_ENABLE_THINLTO:-1}"
-ABIS=(arm64-v8a x86_64)
+ABIS=(armeabi-v7a arm64-v8a x86_64)
 
 if [[ "${NIN64_ENABLE_THINLTO}" != "0" && "${NIN64_ENABLE_THINLTO}" != "1" ]]; then
     echo "NIN64_ENABLE_THINLTO must be 0 or 1." >&2
