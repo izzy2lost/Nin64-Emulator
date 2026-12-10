@@ -342,7 +342,9 @@ class SettingsActivity : AppCompatActivity(), NoAdsPurchaseManager.Listener {
     private fun updateRemoveAdsUi() {
         if (!::removeAdsButton.isInitialized) return
 
-        val adsRemoved = AdsController.areAdsRemoved(this)
+        // Ads never show on TVs, so there is nothing to buy there.
+        removeAdsButton.visibility = if (AdsController.isTv(this)) View.GONE else View.VISIBLE
+        val adsRemoved = !AdsController.areAdsEnabled(this)
         removeAdsButton.isEnabled = !adsRemoved && !removeAdsPurchaseBusy
         removeAdsButton.alpha = when {
             adsRemoved -> 0.45f
@@ -375,7 +377,7 @@ class SettingsActivity : AppCompatActivity(), NoAdsPurchaseManager.Listener {
     private fun updatePrivacyOptionsUi() {
         if (!::privacyOptionsRow.isInitialized) return
 
-        privacyOptionsRow.visibility = if (ConsentManager.isPrivacyOptionsRequired(this)) {
+        privacyOptionsRow.visibility = if (!AdsController.isTv(this) && ConsentManager.isPrivacyOptionsRequired(this)) {
             View.VISIBLE
         } else {
             View.GONE

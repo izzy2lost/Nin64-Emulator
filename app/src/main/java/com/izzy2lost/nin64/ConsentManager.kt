@@ -56,7 +56,7 @@ object ConsentManager {
      * shown when UMP asks for it.
      */
     fun gatherConsent(activity: Activity, onConsentResolved: (canRequestAds: Boolean) -> Unit = {}) {
-        if (AdsController.areAdsRemoved(activity)) {
+        if (!AdsController.areAdsEnabled(activity)) {
             onConsentResolved(false)
             return
         }

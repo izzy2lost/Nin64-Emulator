@@ -1,6 +1,9 @@
 package com.izzy2lost.nin64
 
+import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -22,14 +25,33 @@ object AdsController {
     private var initializationStarted = false
     private var initialized = false
 
-    fun areAdsEnabled(context: Context): Boolean {
-        return !context
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(PREF_REMOVE_ADS, false)
+    @Volatile
+    private var isTvCache: Boolean? = null
+
+    /**
+     * No ads on TVs: Android TV's quality guidelines (TV-AU, TV-AA) forbid clickable inline ads that
+     * open web pages or phone-only apps, and AdMob's full-screen ads can't be guaranteed to close
+     * with a D-pad (TV-AD).
+     */
+    fun isTv(context: Context): Boolean {
+        isTvCache?.let { return it }
+        val pm = context.packageManager
+        val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val tv = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        isTvCache = tv
+        return tv
     }
 
+    fun areAdsEnabled(context: Context): Boolean {
+        return !areAdsRemoved(context) && !isTv(context)
+    }
+
+    /** Whether the player bought "Remove ads"; see [areAdsEnabled] for whether ads show at all. */
     fun areAdsRemoved(context: Context): Boolean {
-        return !areAdsEnabled(context)
+        return context
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(PREF_REMOVE_ADS, false)
     }
 
     fun setAdsRemoved(context: Context, removed: Boolean) {
