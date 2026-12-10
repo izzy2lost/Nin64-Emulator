@@ -3,11 +3,18 @@ package com.izzy2lost.nin64
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -39,11 +46,18 @@ class TouchControlsView @JvmOverloads constructor(
     var onLayoutEdited: ((TouchLayout) -> Unit)? = null
     var onSelectionChanged: ((TouchControl) -> Unit)? = null
 
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val density = resources.displayMetrics.density
+    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 3f
         color = Color.WHITE
+    }
+    private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * density
+        pathEffect = DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -51,6 +65,10 @@ class TouchControlsView @JvmOverloads constructor(
         typeface = android.graphics.Typeface.DEFAULT_BOLD
     }
     private val textBounds = Rect()
+    private val arcBounds = RectF()
+    private val glyphPath = Path()
+    /** Gradients are built around (0, 0), so one per look and size serves every control. */
+    private val shaderCache = HashMap<Long, Shader>()
     private val activeControlIds = mutableSetOf<String>()
 
     private var editPointerId = MotionEvent.INVALID_POINTER_ID
@@ -60,10 +78,39 @@ class TouchControlsView @JvmOverloads constructor(
     private var activeStickX = 0
     private var activeStickY = 0
 
+    /*
+     * The view spans the whole screen, but controls are laid out in the safe area inside it:
+     * clear of the camera cutout and the system bars, as edge-to-edge asks of anything the
+     * user has to touch. Layout positions are fractions of this area, in the game and in
+     * the layout editor alike.
+     */
+    private var safeLeft = 0
+    private var safeTop = 0
+    private var safeRight = 0
+    private var safeBottom = 0
+    private val areaWidth get() = (width - safeLeft - safeRight).coerceAtLeast(1)
+    private val areaHeight get() = (height - safeTop - safeBottom).coerceAtLeast(1)
+
     init {
         isFocusable = true
         isClickable = true
+        ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            if (safe.left != safeLeft || safe.top != safeTop || safe.right != safeRight || safe.bottom != safeBottom) {
+                safeLeft = safe.left
+                safeTop = safe.top
+                safeRight = safe.right
+                safeBottom = safe.bottom
+                invalidate()
+            }
+            insets
+        }
     }
+
+    private fun centerXOf(control: TouchControl) = safeLeft + control.x * areaWidth
+    private fun centerYOf(control: TouchControl) = safeTop + control.y * areaHeight
 
     fun selectControl(id: String) {
         val control = layout.controls.firstOrNull { it.id == id } ?: return
@@ -83,7 +130,7 @@ class TouchControlsView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val minDimension = min(width, height).toFloat().coerceAtLeast(1f)
+        val minDimension = min(areaWidth, areaHeight).toFloat()
         layout.controls.forEach { control ->
             if (control.visible || editorMode) {
                 drawControl(canvas, control, minDimension)
@@ -117,8 +164,8 @@ class TouchControlsView @JvmOverloads constructor(
                 if (pointerIndex >= 0 && controlId != null && width > 0 && height > 0) {
                     updateControlPosition(
                         controlId = controlId,
-                        x = (event.getX(pointerIndex) / width.toFloat()).coerceIn(0f, 1f),
-                        y = (event.getY(pointerIndex) / height.toFloat()).coerceIn(0f, 1f),
+                        x = ((event.getX(pointerIndex) - safeLeft) / areaWidth.toFloat()).coerceIn(0f, 1f),
+                        y = ((event.getY(pointerIndex) - safeTop) / areaHeight.toFloat()).coerceIn(0f, 1f),
                     )
                 }
             }
@@ -236,8 +283,8 @@ class TouchControlsView @JvmOverloads constructor(
     }
 
     private fun calculateStickState(control: TouchControl, x: Float, y: Float): Pair<Int, Int> {
-        val centerX = control.x * width
-        val centerY = control.y * height
+        val centerX = centerXOf(control)
+        val centerY = centerYOf(control)
         val radius = controlRadius(control).coerceAtLeast(1f)
         val rawX = ((x - centerX) / radius).coerceIn(-1f, 1f)
         val rawY = ((centerY - y) / radius).coerceIn(-1f, 1f)
@@ -245,37 +292,212 @@ class TouchControlsView @JvmOverloads constructor(
             (rawY * STICK_MAX).roundToInt().coerceIn(-STICK_MAX, STICK_MAX)
     }
 
+    /*
+     * Looks only: every control is still the circle of controlRadius() at its layout
+     * position, which is what touches and the layout editor go by.
+     */
     private fun drawControl(canvas: Canvas, control: TouchControl, minDimension: Float) {
-        val centerX = control.x * width
-        val centerY = control.y * height
+        val centerX = centerXOf(control)
+        val centerY = centerYOf(control)
         val radius = (control.size * minDimension) / 2f
         val alpha = ((if (control.visible) control.opacity else 0.22f) * 255).roundToInt().coerceIn(35, 255)
         val active = control.id in activeControlIds
         val selected = editorMode && control.id == selectedControlId
+        val bodyAlpha = if (active || selected) 235 else alpha
 
-        fillPaint.style = Paint.Style.FILL
-        fillPaint.color = colorFor(control.target)
-        fillPaint.alpha = if (active || selected) 235 else alpha
-        strokePaint.alpha = if (selected) 255 else 170
-        strokePaint.strokeWidth = if (selected) 5f else 3f
-
+        canvas.save()
+        canvas.translate(centerX, centerY)
         if (control.target == N64Target.ANALOG_STICK) {
-            canvas.drawCircle(centerX, centerY, radius, fillPaint)
-            canvas.drawCircle(centerX, centerY, radius, strokePaint)
-            val knobX = centerX + (activeStickX / STICK_MAX.toFloat()) * radius * 0.55f
-            val knobY = centerY - (activeStickY / STICK_MAX.toFloat()) * radius * 0.55f
-            fillPaint.color = Color.argb(fillPaint.alpha, 230, 230, 236)
-            canvas.drawCircle(knobX, knobY, radius * 0.36f, fillPaint)
+            drawStick(canvas, radius, bodyAlpha, active)
         } else {
-            canvas.drawCircle(centerX, centerY, radius, fillPaint)
-            canvas.drawCircle(centerX, centerY, radius, strokePaint)
+            drawButton(canvas, control.target, radius, bodyAlpha, active, control.visible)
+        }
+        if (selected) {
+            outlinePaint.color = SELECTION_COLOR
+            canvas.drawCircle(0f, 0f, radius + 5f * density, outlinePaint)
+        } else if (editorMode && !control.visible) {
+            outlinePaint.color = Color.argb(150, 255, 255, 255)
+            canvas.drawCircle(0f, 0f, radius, outlinePaint)
+        }
+        canvas.restore()
+    }
+
+    private fun drawButton(canvas: Canvas, target: N64Target, radius: Float, bodyAlpha: Int, active: Boolean, visible: Boolean) {
+        val base = colorFor(target)
+        // Pressed, the button sinks: smaller, darker, its shadow tucked under it.
+        val r = if (active) radius * 0.93f else radius
+
+        shadowPaint.alpha = (bodyAlpha * 0.35f).roundToInt()
+        canvas.drawCircle(0f, radius * if (active) 0.03f else 0.08f, r, shadowPaint)
+
+        bodyPaint.shader = bodyShader(base, r, active)
+        bodyPaint.alpha = bodyAlpha
+        canvas.drawCircle(0f, 0f, r, bodyPaint)
+        bodyPaint.shader = null
+
+        rimPaint.strokeWidth = (r * 0.05f).coerceIn(1.5f * density, 3f * density)
+        rimPaint.alpha = (bodyAlpha * 0.5f).roundToInt()
+        canvas.drawCircle(0f, 0f, r - rimPaint.strokeWidth / 2f, rimPaint)
+
+        // A soft highlight along the top edge.
+        if (!active) {
+            val inset = r * 0.16f
+            arcBounds.set(-r + inset, -r + inset, r - inset, r - inset)
+            rimPaint.alpha = (bodyAlpha * 0.28f).roundToInt()
+            canvas.drawArc(arcBounds, 205f, 130f, false, rimPaint)
         }
 
-        val label = shortLabel(control.target)
-        textPaint.alpha = if (control.visible) 255 else 120
-        textPaint.textSize = (radius * 0.48f).coerceIn(12f, 34f)
+        val onYellow = target.isCButton()
+        val glyphColor = if (onYellow) Color.rgb(58, 46, 6) else Color.WHITE
+        val glyphAlpha = if (visible) 255 else 120
+        val arrowAngle = arrowAngleFor(target)
+        if (arrowAngle != null) {
+            drawArrow(canvas, r * 0.42f, arrowAngle, glyphColor, glyphAlpha)
+            return
+        }
+
+        val label = shortLabel(target)
+        textPaint.color = glyphColor
+        textPaint.alpha = glyphAlpha
+        textPaint.textSize = (radius * if (label.length > 2) 0.34f else 0.5f).coerceIn(12f, 34f)
         textPaint.getTextBounds(label, 0, label.length, textBounds)
-        canvas.drawText(label, centerX, centerY - textBounds.exactCenterY(), textPaint)
+        val textY = -textBounds.exactCenterY()
+        textPaint.setShadowLayer(2f * density, 0f, 1f * density, Color.argb(110, 0, 0, 0))
+        canvas.drawText(label, 0f, textY, textPaint)
+        textPaint.clearShadowLayer()
+    }
+
+    private fun drawStick(canvas: Canvas, radius: Float, bodyAlpha: Int, active: Boolean) {
+        val base = colorFor(N64Target.ANALOG_STICK)
+
+        shadowPaint.alpha = (bodyAlpha * 0.3f).roundToInt()
+        canvas.drawCircle(0f, radius * 0.06f, radius, shadowPaint)
+
+        // The base reads as a well: darkest in the middle, lighter at the lip.
+        bodyPaint.shader = cachedShader(base, radius, KIND_STICK_WELL) {
+            RadialGradient(
+                0f, 0f, radius,
+                intArrayOf(shade(base, -0.38f), shade(base, -0.12f), shade(base, 0.12f)),
+                floatArrayOf(0f, 0.78f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        bodyPaint.alpha = bodyAlpha
+        canvas.drawCircle(0f, 0f, radius, bodyPaint)
+        bodyPaint.shader = null
+
+        rimPaint.strokeWidth = (radius * 0.04f).coerceIn(1.5f * density, 3f * density)
+        rimPaint.alpha = (bodyAlpha * 0.45f).roundToInt()
+        canvas.drawCircle(0f, 0f, radius - rimPaint.strokeWidth / 2f, rimPaint)
+
+        // The N64's octagonal gate.
+        glyphPath.reset()
+        val gate = radius * 0.8f
+        for (i in 0 until 8) {
+            val angle = Math.toRadians(22.5 + i * 45.0)
+            val x = (gate * kotlin.math.cos(angle)).toFloat()
+            val y = (gate * kotlin.math.sin(angle)).toFloat()
+            if (i == 0) glyphPath.moveTo(x, y) else glyphPath.lineTo(x, y)
+        }
+        glyphPath.close()
+        rimPaint.strokeWidth = (radius * 0.025f).coerceAtLeast(1f * density)
+        rimPaint.alpha = (bodyAlpha * 0.22f).roundToInt()
+        canvas.drawPath(glyphPath, rimPaint)
+
+        val knobRadius = radius * 0.36f
+        val knobX = (activeStickX / STICK_MAX.toFloat()) * radius * 0.55f
+        val knobY = -(activeStickY / STICK_MAX.toFloat()) * radius * 0.55f
+
+        shadowPaint.alpha = (bodyAlpha * 0.45f).roundToInt()
+        canvas.drawCircle(knobX, knobY + knobRadius * 0.14f, knobRadius, shadowPaint)
+
+        canvas.save()
+        canvas.translate(knobX, knobY)
+        bodyPaint.shader = cachedShader(KNOB_COLOR, knobRadius, KIND_KNOB) {
+            RadialGradient(
+                -knobRadius * 0.3f, -knobRadius * 0.35f, knobRadius * 1.35f,
+                intArrayOf(Color.rgb(250, 250, 253), KNOB_COLOR, Color.rgb(140, 143, 156)),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        bodyPaint.alpha = bodyAlpha
+        canvas.drawCircle(0f, 0f, knobRadius, bodyPaint)
+        bodyPaint.shader = null
+        // Grip ring on the cap; blue while held.
+        rimPaint.strokeWidth = (knobRadius * 0.07f).coerceAtLeast(1f * density)
+        rimPaint.color = if (active) SELECTION_COLOR else Color.rgb(120, 123, 136)
+        rimPaint.alpha = if (active) bodyAlpha else (bodyAlpha * 0.6f).roundToInt()
+        canvas.drawCircle(0f, 0f, knobRadius * 0.62f, rimPaint)
+        rimPaint.color = Color.WHITE
+        canvas.restore()
+
+        if (editorMode) {
+            textPaint.color = Color.WHITE
+            textPaint.alpha = 220
+            textPaint.textSize = (radius * 0.2f).coerceIn(11f, 26f)
+            textPaint.getTextBounds("STICK", 0, 5, textBounds)
+            canvas.drawText("STICK", 0f, radius * 0.72f - textBounds.exactCenterY(), textPaint)
+        }
+    }
+
+    /** A rounded triangle pointing up, turned to [angle] degrees. */
+    private fun drawArrow(canvas: Canvas, size: Float, angle: Float, color: Int, alpha: Int) {
+        glyphPath.reset()
+        glyphPath.moveTo(0f, -size * 0.62f)
+        glyphPath.lineTo(size * 0.6f, size * 0.42f)
+        glyphPath.lineTo(-size * 0.6f, size * 0.42f)
+        glyphPath.close()
+        glyphPaint.style = Paint.Style.FILL_AND_STROKE
+        glyphPaint.strokeJoin = Paint.Join.ROUND
+        glyphPaint.strokeWidth = size * 0.18f
+        glyphPaint.color = color
+        glyphPaint.alpha = alpha
+        canvas.save()
+        canvas.rotate(angle)
+        canvas.drawPath(glyphPath, glyphPaint)
+        canvas.restore()
+    }
+
+    private fun bodyShader(base: Int, radius: Float, pressed: Boolean): Shader =
+        cachedShader(base, radius, if (pressed) KIND_PRESSED else KIND_BUTTON) {
+            val colors = if (pressed) {
+                intArrayOf(shade(base, -0.05f), shade(base, -0.2f), shade(base, -0.38f))
+            } else {
+                intArrayOf(shade(base, 0.32f), base, shade(base, -0.28f))
+            }
+            RadialGradient(
+                -radius * 0.3f, -radius * 0.38f, radius * 1.4f,
+                colors,
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+
+    private inline fun cachedShader(color: Int, radius: Float, kind: Int, build: () -> Shader): Shader {
+        val key = (color.toLong() shl 32) or (radius.roundToInt().toLong() shl 4) or kind.toLong()
+        shaderCache[key]?.let { return it }
+        if (shaderCache.size > 96) shaderCache.clear()
+        return build().also { shaderCache[key] = it }
+    }
+
+    /** [color] moved toward white (amount > 0) or black (amount < 0). */
+    private fun shade(color: Int, amount: Float): Int {
+        val target = if (amount > 0) 255 else 0
+        val t = kotlin.math.abs(amount)
+        fun mix(channel: Int) = (channel + (target - channel) * t).roundToInt().coerceIn(0, 255)
+        return Color.rgb(mix(Color.red(color)), mix(Color.green(color)), mix(Color.blue(color)))
+    }
+
+    private fun N64Target.isCButton() =
+        this == N64Target.C_UP || this == N64Target.C_DOWN || this == N64Target.C_LEFT || this == N64Target.C_RIGHT
+
+    private fun arrowAngleFor(target: N64Target): Float? = when (target) {
+        N64Target.C_UP, N64Target.DPAD_UP -> 0f
+        N64Target.C_RIGHT, N64Target.DPAD_RIGHT -> 90f
+        N64Target.C_DOWN, N64Target.DPAD_DOWN -> 180f
+        N64Target.C_LEFT, N64Target.DPAD_LEFT -> 270f
+        else -> null
     }
 
     private fun findControlAt(x: Float, y: Float, includeInvisible: Boolean): TouchControl? {
@@ -283,8 +505,8 @@ class TouchControlsView @JvmOverloads constructor(
         var bestDistance = Float.MAX_VALUE
         layout.controls.asReversed().forEach { control ->
             if (!includeInvisible && !control.visible) return@forEach
-            val centerX = control.x * width
-            val centerY = control.y * height
+            val centerX = centerXOf(control)
+            val centerY = centerYOf(control)
             val radius = controlRadius(control)
             val distance = hypot(x - centerX, y - centerY)
             if (distance <= radius && distance < bestDistance) {
@@ -305,7 +527,7 @@ class TouchControlsView @JvmOverloads constructor(
     }
 
     private fun controlRadius(control: TouchControl): Float =
-        (control.size * min(width, height).toFloat().coerceAtLeast(1f)) / 2f
+        (control.size * min(areaWidth, areaHeight).toFloat()) / 2f
 
     private fun notifyTouchState(buttonMask: Int, stickX: Int, stickY: Int) {
         onTouchStateChanged?.invoke(buttonMask, stickX, stickY)
@@ -346,5 +568,11 @@ class TouchControlsView @JvmOverloads constructor(
 
     companion object {
         private const val STICK_MAX = 80
+        private val SELECTION_COLOR = Color.rgb(64, 156, 255)
+        private val KNOB_COLOR = Color.rgb(212, 214, 222)
+        private const val KIND_BUTTON = 0
+        private const val KIND_PRESSED = 1
+        private const val KIND_STICK_WELL = 2
+        private const val KIND_KNOB = 3
     }
 }
