@@ -26,8 +26,8 @@ if [[ -n "${ANDROID_NDK_HOME:-}" && -x "${ANDROID_NDK_HOME}/ndk-build" ]]; then
     NDK_BUILD="${ANDROID_NDK_HOME}/ndk-build"
 elif [[ -n "${ANDROID_NDK_ROOT:-}" && -x "${ANDROID_NDK_ROOT}/ndk-build" ]]; then
     NDK_BUILD="${ANDROID_NDK_ROOT}/ndk-build"
-elif [[ -x "${HOME}/Android/Sdk/ndk/30.0.14904198/ndk-build" ]]; then
-    NDK_BUILD="${HOME}/Android/Sdk/ndk/30.0.14904198/ndk-build"
+elif [[ -x "${HOME}/Android/Sdk/ndk/30.0.16248370/ndk-build" ]]; then
+    NDK_BUILD="${HOME}/Android/Sdk/ndk/30.0.16248370/ndk-build"
 else
     echo "Unable to locate ndk-build. Set ANDROID_NDK_HOME or ANDROID_NDK_ROOT." >&2
     exit 1
@@ -83,7 +83,9 @@ mkdir -p "${STAMP_DIR}"
 for ABI in "${ABIS[@]}"; do
     APP_JNI_LIBS_DIR="${REPO_ROOT}/app/src/main/jniLibs/${ABI}"
     OUTPUT_LIB="${APP_JNI_LIBS_DIR}/libmupen64plus_next_libretro.so"
-    BUILT_LIB="${CORE_ROOT}/libretro/libs/${ABI}/libretro.so"
+    # The unstripped build: Gradle strips it for the APK and, with ndk.debugSymbolLevel set,
+    # puts its symbols in the bundle so Play can name functions in native crashes.
+    BUILT_LIB="${CORE_ROOT}/libretro/obj/local/${ABI}/libretro.so"
     STAMP_FILE="${STAMP_DIR}/${ABI}.sha256"
     ABI_THINLTO="$(thinlto_for_abi "${ABI}")"
     CURRENT_FINGERPRINT="$(compute_build_fingerprint "${ABI}")"

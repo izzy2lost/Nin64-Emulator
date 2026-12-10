@@ -740,8 +740,18 @@ void retro_deinit(void)
     {
        if(!(current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer))
        {
-           CoreDoCommand(M64CMD_STOP, 0, NULL);
-           co_switch(game_thread); /* Let the core thread finish */
+           /*
+            * Nin64: only if the game thread ever ran. With GLideN64 the plugins are
+            * connected in the first context_reset; when the frontend could not make a
+            * GL context after loading (surface gone mid-boot, EGL failure), the first
+            * switch here started M64CMD_EXECUTE and called the unset gfx.romOpen
+            * (Play: SIGSEGV under retro_deinit).
+            */
+           if (!initializing)
+           {
+               CoreDoCommand(M64CMD_STOP, 0, NULL);
+               co_switch(game_thread); /* Let the core thread finish */
+           }
            CoreDoCommand(M64CMD_ROM_CLOSE, 0, NULL);
        }
     }

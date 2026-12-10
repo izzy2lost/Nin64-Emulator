@@ -10,6 +10,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 
 class TouchLayoutActivity : AppCompatActivity() {
@@ -25,6 +26,10 @@ class TouchLayoutActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // onBackPressed() is no longer called on Android 16+ for apps targeting it.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { if (isEditing) stopEditing() else finish() }
+        })
         enableNin64EdgeToEdge(immersive = true)
         romKey = intent.getStringExtra(EXTRA_ROM_KEY)
         currentLayout = ControlsRepository.loadTouchLayout(this, romKey)
@@ -112,11 +117,6 @@ class TouchLayoutActivity : AppCompatActivity() {
     private fun clusterBackground() = GradientDrawable().apply {
         setColor(Color.argb(210, 14, 15, 20))
         cornerRadius = 28f * resources.displayMetrics.density
-    }
-
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun onBackPressed() {
-        if (isEditing) stopEditing() else super.onBackPressed()
     }
 
     private fun android.content.res.TypedArray.useAndReturnDrawable(index: Int): android.graphics.drawable.Drawable? =

@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.PixelFormat
@@ -30,7 +29,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import coil.load
 import com.google.android.material.button.MaterialButton
 import java.io.File
 import java.io.IOException
@@ -62,6 +63,8 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     @Volatile private var running = false
     @Volatile private var paused = false
     private var emulationThread: Thread? = null
+    /** The session the emulation thread should be running; an older thread that sees another one here winds down. */
+    @Volatile private var emulationSession: Any? = null
     private val emulationTaskLock = Object()
     private val emulationTasks = ArrayDeque<() -> Unit>()
     private var keyButtonMask = 0
@@ -108,6 +111,10 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // onBackPressed() is no longer called on Android 16+ for apps targeting it.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { if (menuOverlay != null) resumeGame() else { stopEmulation(); finish() } }
+        })
         enableNin64EdgeToEdge(immersive = true)
         controlsConfig = ControlsRepository.load(this, romPreferenceKey)
 
@@ -298,82 +305,91 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private fun startEmulation() {
         running = true
+        val session = Any()
+        emulationSession = session
         emulationThread = Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
-            var joining: Netplay.Joining? = null
-            try {
-                if (netplayRole == NETPLAY_GUEST) {
-                    showNetplayStatus(getString(R.string.netplay_joining), cancellable = true)
-                    joining = try {
-                        Netplay.Joining.connect(netplayHost, netplayPort, romMd5)
-                    } catch (e: Exception) {
-                        failAndFinish(getString(R.string.netplay_join_failed, e.message ?: e.javaClass.simpleName))
-                        return@Thread
-                    }
-                    // The host's emulation options, before the core reads them at boot.
-                    joining.config.options.forEach { (key, value) -> NativeBridge.setOption(key, value) }
-                }
-                if (netplayRole != NETPLAY_NONE) {
-                    Netplay.deterministicOptions.forEach { (key, value) -> NativeBridge.setOption(key, value) }
-                }
-
-                Log.i(logTag, "emulation thread boot start")
-                val bootResult = NativeBridge.bootRomForPlay(rootPath, romPath, inGameSaveKey())
-                Log.i(logTag, "boot result=$bootResult")
-                if (bootResult != "booted") {
-                    joining?.fail(bootResult)
-                    failAndFinish(bootResult)
-                    return@Thread
-                }
-
-                lastInGameSaveFlushTimeMs = System.currentTimeMillis()
-                // Before any state load, so the state's achievement progress is restored with it.
-                Achievements.beginForLoadedGame(this)
-                when (netplayRole) {
-                    NETPLAY_HOST -> {
-                        applyEnabledCheats()
-                        netplayLink = hostNetplaySession() ?: return@Thread
-                    }
-                    NETPLAY_GUEST -> {
-                        val session = joining!!
-                        if (!NativeBridge.setSaveMemory(session.config.saveMemory)) {
-                            session.fail("save memory mismatch")
-                            failAndFinish(getString(R.string.netplay_join_failed, "save memory mismatch"))
-                            return@Thread
-                        }
-                        NativeBridge.setCheats(session.config.cheats.toTypedArray())
-                        netplayLink = try {
-                            session.ready(
-                                onLobby = { names -> showGuestLobby(session.hostName, names) },
-                                keepWaiting = { running },
-                            )
-                        } catch (e: IOException) {
-                            session.close()
+            // The native core is one set of process-wide globals, so only one session may be in
+            // it at a time. stopEmulation() gives up waiting after a few seconds, so the last
+            // session (this screen's before it went to the background, or the last game's) can
+            // still be booting or shutting down: wait for it here rather than run beside it.
+            synchronized(NATIVE_SESSION_LOCK) {
+                if (!running || emulationSession !== session) return@Thread
+                var joining: Netplay.Joining? = null
+                try {
+                    if (netplayRole == NETPLAY_GUEST) {
+                        showNetplayStatus(getString(R.string.netplay_joining), cancellable = true)
+                        joining = try {
+                            Netplay.Joining.connect(netplayHost, netplayPort, romMd5)
+                        } catch (e: Exception) {
                             failAndFinish(getString(R.string.netplay_join_failed, e.message ?: e.javaClass.simpleName))
                             return@Thread
                         }
-                        joining = null
+                        // The host's emulation options, before the core reads them at boot.
+                        joining.config.options.forEach { (key, value) -> NativeBridge.setOption(key, value) }
                     }
-                    else -> {
-                        applyEnabledCheats()
-                        scheduleLaunchStateLoadIfNeeded()
+                    if (netplayRole != NETPLAY_NONE) {
+                        Netplay.deterministicOptions.forEach { (key, value) -> NativeBridge.setOption(key, value) }
                     }
+
+                    Log.i(logTag, "emulation thread boot start")
+                    val bootResult = NativeBridge.bootRomForPlay(rootPath, romPath, inGameSaveKey())
+                    Log.i(logTag, "boot result=$bootResult")
+                    if (bootResult != "booted") {
+                        joining?.fail(bootResult)
+                        failAndFinish(bootResult)
+                        return@Thread
+                    }
+
+                    lastInGameSaveFlushTimeMs = System.currentTimeMillis()
+                    // Before any state load, so the state's achievement progress is restored with it.
+                    Achievements.beginForLoadedGame(this)
+                    when (netplayRole) {
+                        NETPLAY_HOST -> {
+                            applyEnabledCheats()
+                            netplayLink = hostNetplaySession() ?: return@Thread
+                        }
+                        NETPLAY_GUEST -> {
+                            val guest = joining!!
+                            if (!NativeBridge.setSaveMemory(guest.config.saveMemory)) {
+                                guest.fail("save memory mismatch")
+                                failAndFinish(getString(R.string.netplay_join_failed, "save memory mismatch"))
+                                return@Thread
+                            }
+                            NativeBridge.setCheats(guest.config.cheats.toTypedArray())
+                            netplayLink = try {
+                                guest.ready(
+                                    onLobby = { names -> showGuestLobby(guest.hostName, names) },
+                                    keepWaiting = { running },
+                                )
+                            } catch (e: IOException) {
+                                guest.close()
+                                failAndFinish(getString(R.string.netplay_join_failed, e.message ?: e.javaClass.simpleName))
+                                return@Thread
+                            }
+                            joining = null
+                        }
+                        else -> {
+                            applyEnabledCheats()
+                            scheduleLaunchStateLoadIfNeeded()
+                        }
+                    }
+                    netplayLink?.let { link ->
+                        NativeBridge.netplayBegin(discardSaves = netplayRole == NETPLAY_GUEST)
+                        hideNetplayStatus()
+                        runOnUiThread {
+                            restoreSplitView(link.playerCount)
+                            Toast.makeText(this, getString(R.string.netplay_started, link.playerCount, link.localPlayer + 1), Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    updateSurfaceLayoutForCurrentFrame()
+                    emulationLoop(session)
+                } finally {
+                    Log.i(logTag, "emulation thread shutting down")
+                    joining?.close()
+                    netplayLink?.close()
+                    NativeBridge.shutdownSession()
                 }
-                netplayLink?.let { link ->
-                    NativeBridge.netplayBegin(discardSaves = netplayRole == NETPLAY_GUEST)
-                    hideNetplayStatus()
-                    runOnUiThread {
-                        restoreSplitView(link.playerCount)
-                        Toast.makeText(this, getString(R.string.netplay_started, link.playerCount, link.localPlayer + 1), Toast.LENGTH_LONG).show()
-                    }
-                }
-                updateSurfaceLayoutForCurrentFrame()
-                emulationLoop()
-            } finally {
-                Log.i(logTag, "emulation thread shutting down")
-                joining?.close()
-                netplayLink?.close()
-                NativeBridge.shutdownSession()
             }
         }.apply {
             name = "Nin64-Emu"
@@ -686,9 +702,9 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         return true
     }
 
-    private fun emulationLoop() {
+    private fun emulationLoop(session: Any) {
         var netplayFrame = 0
-        while (running) {
+        while (running && emulationSession === session) {
             runPendingEmulationTasks()
             val link = netplayLink
             if (paused) {
@@ -842,6 +858,11 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun toggleTouchControls() {
         touchControlsVisible = !touchControlsVisible
         touchControlsView.visibility = if (touchControlsVisible) View.VISIBLE else View.GONE
+        // The menu and fast forward buttons go with the controls; the eye stays to bring them back.
+        menuButton.visibility = if (touchControlsVisible) View.VISIBLE else View.GONE
+        // Fast forward stays hidden in multiplayer, where it is never shown.
+        fastForwardButton.visibility =
+            if (touchControlsVisible && netplayRole == NETPLAY_NONE) View.VISIBLE else View.GONE
         visibilityToggle.setImageResource(if (touchControlsVisible) R.drawable.ic_visibility else R.drawable.ic_visibility_off)
         if (!touchControlsVisible) {
             touchButtonMask = 0; touchAnalogStickX = 0; touchAnalogStickY = 0
@@ -1151,9 +1172,9 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 setBackgroundColor(Color.rgb(22, 23, 30))
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 adjustViewBounds = false
-                val bmp = if (thumbFile.isFile) BitmapFactory.decodeFile(thumbFile.absolutePath) else null
-                setImageBitmap(bmp)
-                alpha = if (bmp != null) 1f else 0.35f
+                val hasThumb = thumbFile.isFile
+                if (hasThumb) load(thumbFile)
+                alpha = if (hasThumb) 1f else 0.35f
                 isClickable = true
                 setOnClickListener {
                     if (thumbFile.isFile) showExpandedThumbnail(thumbFile)
@@ -1193,9 +1214,9 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             actionBtn.setOnClickListener {
                 if (isSave) {
                     saveStateFromMenu(slot, statusText) { updatedThumbFile, _ ->
-                        val bmp = if (updatedThumbFile.isFile) BitmapFactory.decodeFile(updatedThumbFile.absolutePath) else null
-                        thumbView.setImageBitmap(bmp)
-                        thumbView.alpha = if (bmp != null) 1f else 0.35f
+                        val hasThumb = updatedThumbFile.isFile
+                        if (hasThumb) thumbView.load(updatedThumbFile) else thumbView.setImageDrawable(null)
+                        thumbView.alpha = if (hasThumb) 1f else 0.35f
                         labelText.text = "Slot $slot  ${if (stateFile(slot).isFile) "●" else "○"}"
                     }
                 } else {
@@ -1229,7 +1250,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun showExpandedThumbnail(file: File) {
-        val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return
+        if (!file.isFile) return
         val expanded = FrameLayout(this).apply {
             setBackgroundColor(Color.argb(230, 0, 0, 0))
             isClickable = true
@@ -1237,7 +1258,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         expanded.addView(
             ImageView(this).apply {
-                setImageBitmap(bitmap)
+                load(file)
                 adjustViewBounds = true
                 scaleType = ImageView.ScaleType.FIT_CENTER
             },
@@ -1274,13 +1295,6 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private val Int.dp: Int get() = (this * resources.displayMetrics.density).roundToInt()
 
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun onBackPressed() {
-        if (menuOverlay != null) { resumeGame(); return }
-        stopEmulation()
-        super.onBackPressed()
-    }
-
     override fun onDestroy() {
         cheevoHandler.removeCallbacks(cheevoPoll)
         cheevoPopups?.clear()
@@ -1294,6 +1308,8 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     companion object {
+        /** Held by an emulation thread from boot to shutdown: see startEmulation(). */
+        private val NATIVE_SESSION_LOCK = Any()
         private const val EXTRA_ROOT_PATH = "extra_root_path"
         private const val EXTRA_ROM_PATH = "extra_rom_path"
         private const val EXTRA_USE_TEXTURE_PACK = "extra_use_texture_pack"

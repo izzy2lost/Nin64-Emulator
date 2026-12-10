@@ -974,6 +974,58 @@ static void bridge_hw_clear_request_state(void)
     g_bridge.hw_context_ready = 0;
 }
 
+/*
+ * Moves the live context onto a new window surface. The context, and with it every GL
+ * object the core made, is kept: rebuilding it mid-game made GLideN64 free objects of the
+ * dead context in context_reset() and crash (Play: SIGSEGV in deleteFramebuffer under
+ * bridge_hw_ensure_ready). Called on every surfaceChanged: resize, zoom, rotation, resume.
+ */
+static int bridge_hw_swap_surface(
+    EGLDisplay display,
+    EGLConfig config,
+    EGLContext context,
+    EGLSurface old_surface,
+    ANativeWindow *window,
+    int width,
+    int height,
+    unsigned surface_generation)
+{
+    EGLSurface surface;
+
+    /* A window takes one EGL surface at a time, so the old one goes first. */
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (old_surface != EGL_NO_SURFACE) {
+        eglDestroySurface(display, old_surface);
+    }
+    pthread_mutex_lock(&g_bridge_mutex);
+    g_bridge.egl_surface = EGL_NO_SURFACE;
+    pthread_mutex_unlock(&g_bridge_mutex);
+
+    if (width > 0 && height > 0) {
+        ANativeWindow_setBuffersGeometry(window, width, height, 0);
+    }
+
+    surface = eglCreateWindowSurface(display, config, window, NULL);
+    if (surface == EGL_NO_SURFACE) {
+        bridge_set_error("eglCreateWindowSurface failed: 0x%04X", eglGetError());
+        return 0;
+    }
+
+    if (!bridge_hw_make_current_snapshot(display, surface, context)) {
+        eglDestroySurface(display, surface);
+        return 0;
+    }
+
+    eglSwapInterval(display, 0);
+
+    pthread_mutex_lock(&g_bridge_mutex);
+    g_bridge.egl_surface = surface;
+    g_bridge.active_surface_generation = surface_generation;
+    pthread_mutex_unlock(&g_bridge_mutex);
+    bridge_log(RETRO_LOG_INFO, "GLES3 surface swapped, context kept");
+    return 1;
+}
+
 static int bridge_hw_activate(unsigned surface_generation)
 {
     EGLDisplay display;
@@ -1020,6 +1072,25 @@ static int bridge_hw_activate(unsigned surface_generation)
         surface_generation,
         width,
         height);
+
+    pthread_mutex_lock(&g_bridge_mutex);
+    display = g_bridge.egl_display;
+    config = g_bridge.egl_config;
+    context = g_bridge.egl_context;
+    surface = g_bridge.egl_surface;
+    pthread_mutex_unlock(&g_bridge_mutex);
+
+    if (display != EGL_NO_DISPLAY && context != EGL_NO_CONTEXT) {
+        /*
+         * There is a context already: only the surface changes. If that fails (the window
+         * is already gone) the context is kept anyway and the next frame tries again with
+         * whatever window is attached by then.
+         */
+        int swapped = bridge_hw_swap_surface(
+            display, config, context, surface, window, width, height, surface_generation);
+        bridge_release_window(window);
+        return swapped;
+    }
 
     bridge_hw_destroy_context(1);
 

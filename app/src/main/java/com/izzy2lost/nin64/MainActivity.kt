@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -155,6 +154,15 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<ImageButton>(R.id.joinMultiplayerButton).setOnClickListener { showJoinMultiplayer() }
 
+        val longPressHint = findViewById<View>(R.id.longPressHint)
+        if (prefs.getBoolean(PREF_LONG_PRESS_HINT_DISMISSED, false)) {
+            longPressHint.visibility = View.GONE
+        }
+        findViewById<ImageButton>(R.id.longPressHintDismiss).setOnClickListener {
+            prefs.edit().putBoolean(PREF_LONG_PRESS_HINT_DISMISSED, true).apply()
+            longPressHint.visibility = View.GONE
+        }
+
         updateEmptyState()
 
         if (savedInstanceState == null) {
@@ -197,21 +205,32 @@ class MainActivity : AppCompatActivity() {
 
         val generation = ++scanGeneration
         scanning = folderUri != null
-        if (folderUri != loadedFolderUri) {
-            loadedFolderUri = folderUri
-            // Show the last scan straight away; the rescan below only reads what changed.
-            showRoms(folderUri?.let { libraryCache.load(it).values.mapNotNull { scanned -> scanned.entry } }.orEmpty())
-        }
+        val folderChanged = folderUri != loadedFolderUri
+        loadedFolderUri = folderUri
         if (folderUri == null) {
+            showRoms(emptyList())
             swipeRefreshLayout.isRefreshing = false
             updateEmptyState()
             return
         }
 
-        val incremental = romEntries.isEmpty()
         Thread {
+            // Reading the last scan is file I/O and JSON parsing, so it stays off the main thread.
+            val cached = runCatching { libraryCache.load(folderUri) }.getOrElse { LinkedHashMap() }
+            var incremental = false
+            val shown = java.util.concurrent.CountDownLatch(1)
+            runOnUiThread {
+                if (generation == scanGeneration) {
+                    // Show the last scan straight away; the rescan below only reads what changed.
+                    if (folderChanged) showRoms(cached.values.mapNotNull { it.entry })
+                    incremental = romEntries.isEmpty()
+                }
+                shown.countDown()
+            }
+            shown.await()
+
             val result = runCatching {
-                scanRomFolder(folderUri) { read, toRead, found ->
+                scanRomFolder(folderUri, cached) { read, toRead, found ->
                     runOnUiThread {
                         if (generation != scanGeneration) return@runOnUiThread
                         showScanProgress(read, toRead)
@@ -301,9 +320,9 @@ class MainActivity : AppCompatActivity() {
      */
     private fun scanRomFolder(
         folderUri: Uri,
+        cached: Map<String, LibraryCache.Scanned>,
         onProgress: (read: Int, toRead: Int, found: List<RomEntry>?) -> Unit,
     ): List<RomEntry> {
-        val cached = libraryCache.load(folderUri)
         val files = listLibraryFiles(folderUri)
         val toRead = files.count { file -> cached[file.uri.toString()]?.matches(file) != true }
         if (toRead > 0) onProgress(0, toRead, null)
@@ -911,9 +930,9 @@ class MainActivity : AppCompatActivity() {
             val thumbView = ImageView(this).apply {
                 setBackgroundColor(Color.rgb(22, 23, 30))
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                val bitmap = if (thumbFile.isFile) BitmapFactory.decodeFile(thumbFile.absolutePath) else null
-                setImageBitmap(bitmap)
-                alpha = if (bitmap != null) 1f else 0.35f
+                val hasThumb = thumbFile.isFile
+                if (hasThumb) load(thumbFile)
+                alpha = if (hasThumb) 1f else 0.35f
                 contentDescription = getString(R.string.in_game_state_thumbnail)
             }
             row.addView(thumbView, LinearLayout.LayoutParams(96.dp, 60.dp).apply { marginEnd = 14.dp })
@@ -1435,6 +1454,7 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS_NAME = "nin64_prefs"
         private const val PREF_ROM_FOLDER_URI = "rom_folder_uri"
         private const val PREF_VIEW_MODE = "view_mode"
+        private const val PREF_LONG_PRESS_HINT_DISMISSED = "long_press_hint_dismissed"
         private const val EXTRA_BOOT_ROM_PATH = "bootRomPath"
 
         private const val VIEW_MODE_LIST = "list"

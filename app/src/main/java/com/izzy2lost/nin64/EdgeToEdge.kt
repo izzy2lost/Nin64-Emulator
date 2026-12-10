@@ -1,34 +1,33 @@
 package com.izzy2lost.nin64
 
-import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 
-@Suppress("DEPRECATION")
 fun AppCompatActivity.enableNin64EdgeToEdge(immersive: Boolean = false) {
-    WindowCompat.setDecorFitsSystemWindows(window, false)
-    window.statusBarColor = Color.TRANSPARENT
-    window.navigationBarColor = Color.TRANSPARENT
+    // androidx's enableEdgeToEdge replaces the window.statusBarColor/navigationBarColor
+    // setters that Android 15 deprecated, and picks light or dark bar icons from the theme.
+    val barStyle = if (immersive) {
+        SystemBarStyle.dark(Color.TRANSPARENT)
+    } else {
+        SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
+    }
+    enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        window.isStatusBarContrastEnforced = false
+        // No grey scrim behind three-button navigation, as before: lists pad past the bar.
         window.isNavigationBarContrastEnforced = false
     }
 
-    val lightSystemBars = !immersive &&
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
-
     WindowInsetsControllerCompat(window, window.decorView).apply {
-        isAppearanceLightStatusBars = lightSystemBars
-        isAppearanceLightNavigationBars = lightSystemBars
         if (immersive) {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

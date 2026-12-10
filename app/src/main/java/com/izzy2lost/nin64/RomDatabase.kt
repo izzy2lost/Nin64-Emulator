@@ -12,26 +12,24 @@ internal object RomDatabase {
     @Volatile private var md5ToGoodName: Map<String, String> = emptyMap()
     @Volatile private var crcToGoodName: Map<String, String> = emptyMap()
 
-    fun init(context: Context, runtimeIni: File?) {
-        val entries = runCatching {
-            if (runtimeIni != null && runtimeIni.canRead()) {
-                runtimeIni.reader().use(::parse)
-            } else {
-                context.assets.open(DATABASE_FILE).bufferedReader().use(::parse)
-            }
-        }.getOrElse {
-            emptyMap()
-        }
+    private val lock = Any()
+    @Volatile private var loaded = false
+    private var source: Pair<Context, File?>? = null
 
-        val resolved = resolveRefMd5s(entries)
-        md5ToGoodName = resolved.mapValuesNotNull { it.value.goodName }
-        crcToGoodName = resolved.values
-            .mapNotNull { entry -> entry.crc?.let { crc -> crc to entry.goodName } }
-            .groupBy({ it.first }, { it.second })
-            .mapValuesNotNull { (_, names) -> names.filterNotNull().distinct().singleOrNull() }
+    /**
+     * Starts reading the database on a background thread. It is read once per process:
+     * parsing all 18k lines on the main thread made every launch of the games list slow.
+     */
+    fun init(context: Context, runtimeIni: File?) {
+        synchronized(lock) {
+            if (loaded || source != null) return
+            source = context.applicationContext to runtimeIni
+        }
+        Thread(::ensureLoaded, "Nin64-RomDatabase").start()
     }
 
     fun goodNameFor(identity: RomIdentity): String? {
+        ensureLoaded()
         identity.md5
             ?.uppercase(Locale.US)
             ?.let { md5ToGoodName[it] }
@@ -40,6 +38,32 @@ internal object RomDatabase {
         return identity.crc
             ?.uppercase(Locale.US)
             ?.let { crcToGoodName[it] }
+    }
+
+    /** Reads the database if it has not been read yet; a caller that needs it waits. */
+    private fun ensureLoaded() {
+        if (loaded) return
+        synchronized(lock) {
+            if (loaded) return
+            val (context, runtimeIni) = source ?: return
+            val entries = runCatching {
+                if (runtimeIni != null && runtimeIni.canRead()) {
+                    runtimeIni.reader().use(::parse)
+                } else {
+                    context.assets.open(DATABASE_FILE).bufferedReader().use(::parse)
+                }
+            }.getOrElse {
+                emptyMap()
+            }
+
+            val resolved = resolveRefMd5s(entries)
+            md5ToGoodName = resolved.mapValuesNotNull { it.value.goodName }
+            crcToGoodName = resolved.values
+                .mapNotNull { entry -> entry.crc?.let { crc -> crc to entry.goodName } }
+                .groupBy({ it.first }, { it.second })
+                .mapValuesNotNull { (_, names) -> names.filterNotNull().distinct().singleOrNull() }
+            loaded = true
+        }
     }
 
     private fun parse(reader: Reader): Map<String, Entry> {

@@ -46,7 +46,7 @@ bash scripts/build_mupen64plus_next_android.sh
 ./gradlew assembleRelease
 ```
 
-Requires Android NDK `30.0.14904198` and CMake `3.30.3`.
+Requires Android NDK `30.0.16248370` and CMake `3.30.3`.
 
 ## Architecture
 

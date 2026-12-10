@@ -15,6 +15,7 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import kotlin.math.abs
 
@@ -27,6 +28,10 @@ class GamepadMappingActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // onBackPressed() is no longer called on Android 16+ for apps targeting it.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { if (capturingTarget != null) cancelCapture() else finish() }
+        })
         enableNin64EdgeToEdge()
         romKey = intent.getStringExtra(EXTRA_ROM_KEY)
         currentMapping = ControlsRepository.loadGamepadMapping(this, romKey)
@@ -94,11 +99,6 @@ class GamepadMappingActivity : AppCompatActivity() {
         }
         saveAndStopCapture()
         return true
-    }
-
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun onBackPressed() {
-        if (capturingTarget != null) cancelCapture() else super.onBackPressed()
     }
 
     private fun createTopBar(): View = LinearLayout(this).apply {

@@ -95,6 +95,7 @@
     <string name="controls_global_reset_done">Controls reset to defaults.</string>
     <string name="controls_per_game_reset_done">Per-game controls reset.</string>
     <string name="hint_long_press_game">Long press a game for per-game settings</string>
+    <string name="hint_dismiss">Dismiss tip</string>
     <string name="ad_attribution">Ad</string>
     <string name="no_ads">No ads</string>
     <string name="remove_ads">Remove ads</string>

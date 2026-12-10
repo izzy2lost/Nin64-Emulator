@@ -30,7 +30,7 @@
             android:name=".GameActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
@@ -39,6 +39,7 @@
             android:name=".TouchLayoutActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:parentActivityName=".SettingsActivity" />
         <activity
             android:name=".GamepadMappingActivity"

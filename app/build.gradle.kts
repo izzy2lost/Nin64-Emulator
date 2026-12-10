@@ -21,20 +21,24 @@ fun releaseKeystoreProperty(name: String): String =
 
 android {
     namespace = "com.izzy2lost.nin64"
-    compileSdk = 36
-    buildToolsVersion = "36.1.0"
-    ndkVersion = "30.0.14904198"
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+    buildToolsVersion = "37.0.0"
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "com.izzy2lost.nin64"
         minSdk = 26
-        targetSdk = 36
-        versionCode = 6
-        versionName = "1.1.2"
+        targetSdk = 37
+        versionCode = 7
+        versionName = "1.1.3"
 
         ndk {
             abiFilters += "arm64-v8a"
             abiFilters += "x86_64"
+            // Ships native symbols in the bundle so Play shows function names in native crashes.
+            debugSymbolLevel = "FULL"
         }
 
         externalNativeBuild {
@@ -135,6 +139,7 @@ tasks.matching { it.name in setOf("assembleRelease", "bundleRelease") }.configur
 dependencies {
     implementation("com.google.oboe:oboe:1.10.0")
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity:1.13.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("com.google.android.material:material:1.12.0")
