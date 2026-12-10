@@ -183,6 +183,8 @@ extern "C" void Config_LoadConfig()
 #else
 	config.generalEmulation.enableShadersStorage = EnableShadersStorage;
 #endif
+	// Only takes effect where the driver has GL_ARB/KHR_parallel_shader_compile.
+	config.video.asyncShaderCompilation = EnableAsyncShaderCompilation;
 
 	config.frameBufferEmulation.copyAuxToRDRAM = EnableCopyAuxToRDRAM;
 	config.textureFilter.txSaveCache = EnableTextureCache;

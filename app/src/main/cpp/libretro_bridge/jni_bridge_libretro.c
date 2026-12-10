@@ -980,6 +980,28 @@ static void bridge_hw_clear_request_state(void)
  * dead context in context_reset() and crash (Play: SIGSEGV in deleteFramebuffer under
  * bridge_hw_ensure_ready). Called on every surfaceChanged: resize, zoom, rotation, resume.
  */
+/* Whether GLideN64 can compile new shaders in the background on this GPU. */
+static void bridge_log_parallel_shader_support(void)
+{
+    GLint count = 0;
+    GLint i;
+    int supported = 0;
+
+    glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+    for (i = 0; i < count && !supported; i++) {
+        const char *name = (const char *)glGetStringi(GL_EXTENSIONS, (GLuint)i);
+        if (name && (!strcmp(name, "GL_KHR_parallel_shader_compile") ||
+                     !strcmp(name, "GL_ARB_parallel_shader_compile"))) {
+            supported = 1;
+        }
+    }
+    bridge_log(
+        RETRO_LOG_INFO,
+        "GL renderer=%s parallel_shader_compile=%s",
+        (const char *)glGetString(GL_RENDERER),
+        supported ? "yes" : "no");
+}
+
 static int bridge_hw_swap_surface(
     EGLDisplay display,
     EGLConfig config,
@@ -1150,6 +1172,7 @@ static int bridge_hw_activate(unsigned surface_generation)
     }
 
     eglSwapInterval(display, 0);
+    bridge_log_parallel_shader_support();
 
     pthread_mutex_lock(&g_bridge_mutex);
     g_bridge.egl_display = display;

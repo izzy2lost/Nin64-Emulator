@@ -67,6 +67,9 @@ internal object Netplay {
         "mupen64plus-EnableCopyColorToRDRAM" to "Off",
         "mupen64plus-EnableCopyAuxToRDRAM" to "False",
         "mupen64plus-ThreadedRenderer" to "False",
+        // While a new shader compiles a stand-in draws, which could reach RDRAM through
+        // the depth buffer copy and differ between the players' devices.
+        "mupen64plus-AsyncShaderCompilation" to "False",
     )
 
     /**

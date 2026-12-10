@@ -543,6 +543,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
     },
 #endif
     {
+        CORE_NAME "-AsyncShaderCompilation",
+        "Async Shader Compilation",
+        NULL,
+        "(GLN64) Compile new shaders in the background to avoid stutter. Needs GL_ARB/KHR_parallel_shader_compile.",
+        "Compile new shaders in the background to avoid stutter. Needs GL_ARB/KHR_parallel_shader_compile.",
+        "gliden64",
+        {
+            {"False", NULL},
+            {"True", NULL},
+            { NULL, NULL },
+        },
+        "True"
+    },
+    {
         CORE_NAME "-EnableTextureCache",
         "Cache Textures",
         NULL,

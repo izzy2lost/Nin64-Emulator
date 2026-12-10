@@ -117,6 +117,7 @@ extern uint32_t EnableFXAA;
 extern uint32_t MultiSampling;
 extern uint32_t EnableFragmentDepthWrite;
 extern uint32_t EnableShadersStorage;
+extern uint32_t EnableAsyncShaderCompilation;
 extern uint32_t EnableTextureCache;
 extern uint32_t EnableFBEmulation;
 extern uint32_t EnableFrameDuping;

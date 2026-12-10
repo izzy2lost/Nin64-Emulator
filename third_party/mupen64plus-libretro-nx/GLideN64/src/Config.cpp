@@ -31,6 +31,7 @@ void Config::resetToDefaults()
 	video.deviceName[0] = L'\0';
 
 	video.threadedVideo = 0;
+	video.asyncShaderCompilation = 0;
 
 	texture.anisotropy = 0;
 	texture.maxAnisotropy = 0;
